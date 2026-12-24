@@ -40,18 +40,17 @@ dependencies {
 
 // Exact user-supplied launcher icon: stored as base64 text (binary cannot be
 // pushed via connector), decoded byte-for-byte at build time.
-val iconB64 = layout.projectDirectory.file("icon.png.b64").get().asFile
-val iconOutDir = layout.buildDirectory.dir("generated/res/ivid")
 val decodeIcon = tasks.register("decodeIvidIcon") {
-    inputs.file(iconB64)
-    outputs.dir(iconOutDir)
+    val b64File = file("icon.png.b64")
+    val outDir = file("build/generated/res/ivid/drawable-nodpi")
+    inputs.file(b64File)
+    outputs.dir(outDir)
     doLast {
-        val b64 = iconB64.readText().replace(Regex("\\s"), "")
+        val b64 = b64File.readText().replace(Regex("\\s"), "")
         val bytes = java.util.Base64.getDecoder().decode(b64)
-        val dir = iconOutDir.get().asFile.resolve("drawable-nodpi")
-        dir.mkdirs()
-        dir.resolve("ic_launcher_exact.png").writeBytes(bytes)
+        outDir.mkdirs()
+        outDir.resolve("ic_launcher_exact.png").writeBytes(bytes)
     }
 }
-android.sourceSets.getByName("main").res.srcDir(iconOutDir)
+android.sourceSets.getByName("main").res.srcDir("build/generated/res/ivid")
 tasks.named("preBuild") { dependsOn(decodeIcon) }

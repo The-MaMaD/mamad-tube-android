@@ -40,13 +40,13 @@ dependencies {
 
 // Exact user-supplied launcher icon: stored as base64 text (binary cannot be
 // pushed via connector), decoded byte-for-byte at build time.
-val iconB64 = layout.projectDirectory.file("icon.png.b64")
+val iconB64 = layout.projectDirectory.file("icon.png.b64").get().asFile
 val iconOutDir = layout.buildDirectory.dir("generated/res/ivid")
 val decodeIcon = tasks.register("decodeIvidIcon") {
     inputs.file(iconB64)
     outputs.dir(iconOutDir)
     doLast {
-        val b64 = iconB64.asFile.readText().replace(Regex("\\s"), "")
+        val b64 = iconB64.readText().replace(Regex("\\s"), "")
         val bytes = java.util.Base64.getDecoder().decode(b64)
         val dir = iconOutDir.get().asFile.resolve("drawable-nodpi")
         dir.mkdirs()

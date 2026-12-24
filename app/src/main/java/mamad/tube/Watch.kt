@@ -296,7 +296,7 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
                     inf.videoFormats.sortedByDescending { it.height }.forEach { f ->
                         Row(Modifier.fillMaxWidth().clickable {
                             showDownload = false
-                            dlJob = dlJob = scope.launch {
+                            dlJob = scope.launch {
                                 dlState = "شروع دانلود…"; dlProgress = 0f
                                 try {
                                     val path = Downloader.download(context, inf, f, false) { p, label ->
@@ -320,7 +320,7 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
                     if (inf.combinedUrl != null && inf.videoFormats.isEmpty()) {
                         Row(Modifier.fillMaxWidth().clickable {
                             showDownload = false
-                            dlJob = dlJob = scope.launch {
+                            dlJob = scope.launch {
                                 dlState = "شروع دانلود…"
                                 try {
                                     val path = Downloader.download(context, inf, null, false) { p, label ->
@@ -338,7 +338,7 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
                     if (inf.audioFormats.isNotEmpty()) {
                         Row(Modifier.fillMaxWidth().clickable {
                             showDownload = false
-                            dlJob = dlJob = scope.launch {
+                            dlJob = scope.launch {
                                 dlState = "شروع دانلود صدا…"
                                 try {
                                     val path = Downloader.download(context, inf, null, true) { p, label ->

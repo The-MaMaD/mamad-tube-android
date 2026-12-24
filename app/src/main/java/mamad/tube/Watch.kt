@@ -533,7 +533,7 @@ fun PlayerBox(
                 try {
                     val joined = chunk.joinToString("\n@@@\n") { it.text.replace("\n", " ") }
                     val translated = Api.translateFa(joined)
-                    val parts = translated.split(Regex("\s*@@@\s*"))
+                    val parts = translated.split(Regex("\\s*@@@\\s*"))
                     chunk.indices.forEach { j ->
                         if (j < parts.size && parts[j].isNotBlank()) out[i + j] = parts[j].trim()
                     }

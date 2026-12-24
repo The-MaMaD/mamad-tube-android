@@ -355,5 +355,5 @@ object DownloadManager {
     }
 
     fun cancel(key: String) { running[key]?.cancel() }
-    fun clearFinished() { jobs.removeAll { it.done || it.failed } }
+    fun clearFinished() { jobs.removeAll(jobs.filter { it.done || it.failed }) }
 }

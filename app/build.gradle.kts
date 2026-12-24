@@ -54,4 +54,6 @@ val decodeIcon = tasks.register("decodeIvidIcon") {
 }
 android.sourceSets.getByName("main").res.srcDir("build/generated/res/ivid")
 tasks.named("preBuild") { dependsOn(decodeIcon) }
+tasks.matching { it.name.contains("Resources") || it.name.contains("resources") }
+    .configureEach { dependsOn(decodeIcon) }
 

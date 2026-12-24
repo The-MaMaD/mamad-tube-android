@@ -291,7 +291,7 @@ fun SettingsScreen(historyOn: Boolean, onHistoryChange: (Boolean) -> Unit) {
             Text("پاک کردن همه داده‌های محلی", fontFamily = Vazir, color = Color(0xFFFF5252))
         }
         Spacer(Modifier.height(20.dp))
-        Text("ممد تیوب نسخه ۱.۰.۰", fontFamily = Vazir, color = TextDim, fontSize = 12.sp)
+        Text("iVid نسخه ۱.۱.۰", fontFamily = Vazir, color = TextDim, fontSize = 12.sp)
     }
 }
 

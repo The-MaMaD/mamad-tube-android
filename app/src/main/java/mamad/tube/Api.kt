@@ -38,8 +38,8 @@ data class ChannelInfo(
 
 object Api {
     // Live-tested 2026-12-24: ducks.party + private.coffee (Piped), chocolatemoo53 + f5.si (Invidious)
-    val pipedInstances = listOf("https://pipedapi.ducks.party", "https://api.piped.private.coffee")
-    val invInstances = listOf("https://yt.chocolatemoo53.com", "https://invidious.f5.si")
+    val pipedInstances = listOf("https://ivid.mr-mamad.cv/i/piped1", "https://ivid.mr-mamad.cv/i/piped2", "https://pipedapi.ducks.party", "https://api.piped.private.coffee")
+    val invInstances = listOf("https://ivid.mr-mamad.cv/i/inv1", "https://ivid.mr-mamad.cv/i/inv2", "https://yt.chocolatemoo53.com", "https://invidious.f5.si")
     var mode: String = "auto" // auto | piped1 | piped2 | inv1 | inv2
 
     private fun pipedOrder(): List<String> = when (mode) {
@@ -54,7 +54,7 @@ object Api {
     private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15000; conn.readTimeout = 25000
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) MamadTube/1.0")
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) iVid/1.0")
         conn.setRequestProperty("Accept", "application/json")
         try {
             val code = conn.responseCode
@@ -67,6 +67,14 @@ object Api {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
+    // Media always via own-domain relay (works without VPN in Iran);
+    // metadata direct first (instances bot-block Cloudflare IPs for /videos).
+    fun wrap(url: String): String {
+        if (url.isBlank() || url.startsWith("https://ivid.mr-mamad.cv/")) return url
+        if (!url.startsWith("http")) return url
+        return "https://ivid.mr-mamad.cv/m?u=" + enc(url)
+    }
+
     private fun pipedItems(arr: JSONArray): List<VideoItem> {
         val out = mutableListOf<VideoItem>()
         for (i in 0 until arr.length()) {
@@ -74,9 +82,9 @@ object Api {
             if (o.optString("type") != "stream") continue
             val id = o.optString("url").substringAfter("v=").substringBefore("&")
             if (id.isBlank()) continue
-            out.add(VideoItem(id, o.optString("title"), o.optString("thumbnail"),
+            out.add(VideoItem(id, o.optString("title"), wrap(o.optString("thumbnail")),
                 o.optString("uploaderName"), o.optString("uploaderUrl").substringAfterLast("/"),
-                o.optString("uploaderAvatar"), o.optLong("duration"), o.optLong("views"),
+                wrap(o.optString("uploaderAvatar")), o.optLong("duration"), o.optLong("views"),
                 o.optString("uploadedDate")))
         }
         return out
@@ -95,8 +103,8 @@ object Api {
             }
             val avs = o.optJSONArray("authorThumbnails")
             val avatar = if (avs != null && avs.length() > 0) avs.optJSONObject(avs.length() - 1)?.optString("url") ?: "" else ""
-            out.add(VideoItem(o.optString("videoId"), o.optString("title"), thumb,
-                o.optString("author"), o.optString("authorId"), avatar,
+            out.add(VideoItem(o.optString("videoId"), o.optString("title"), wrap(thumb),
+                o.optString("author"), o.optString("authorId"), wrap(avatar),
                 o.optLong("lengthSeconds"), o.optLong("viewCount"), o.optString("publishedText")))
         }
         return out
@@ -135,11 +143,16 @@ object Api {
 
     suspend fun streams(id: String): StreamInfo {
         var last: Exception? = null
-        // Invidious first: proxied (local=true) adaptive formats work; Piped watch is often bot-blocked
-        for (base in invOrder()) try {
-            return parseInvStreams(id, base, JSONObject(get("$base/api/v1/videos/$id?local=true")))
+        // Direct metadata first (relay IPs get bot-blocked on /videos),
+        // media URLs are wrapped through the relay in parsers.
+        val invDirect = invInstances.filter { !it.contains("ivid.mr-mamad") }
+        val invRelay = invInstances.filter { it.contains("ivid.mr-mamad") }
+        val pipDirect = pipedInstances.filter { !it.contains("ivid.mr-mamad") }
+        val pipRelay = pipedInstances.filter { it.contains("ivid.mr-mamad") }
+        for (base in invDirect + invRelay) try {
+            return parseInvStreams(id, base, JSONObject(get("$base/api/v1/videos/$id")))
         } catch (e: Exception) { last = e }
-        for (base in pipedOrder()) try {
+        for (base in pipDirect + pipRelay) try {
             return parsePipedStreams(id, JSONObject(get("$base/streams/$id")))
         } catch (e: Exception) { last = e }
         throw last ?: Exception("no instance")
@@ -157,11 +170,17 @@ object Api {
                 val h = label.filter { it.isDigit() }.toIntOrNull() ?: 0
                 // prefer h264 mp4 for compatibility + muxing
                 if (f.optString("container") == "mp4" || f.optString("encoding") == "h264")
-                    vids.add(Format(url, h, label, type, f.optString("bitrate").toLongOrNull() ?: 0, f.optString("clen").toLongOrNull() ?: 0))
+                    vids.add(Format(wrap(url), h, label, type, f.optString("bitrate").toLongOrNull() ?: 0, f.optString("clen").toLongOrNull() ?: 0))
             } else if (type.startsWith("audio")) {
-                auds.add(Format(url, 0, f.optString("audioQuality"), type,
+                auds.add(Format(wrap(url), 0, f.optString("audioQuality"), type,
                     f.optString("bitrate").toLongOrNull() ?: 0, f.optString("clen").toLongOrNull() ?: 0))
             }
+        }
+        var combined: String? = null
+        val fs = o.optJSONArray("formatStreams") ?: JSONArray()
+        for (i in 0 until fs.length()) {
+            val f = fs.optJSONObject(i) ?: continue
+            if (f.optString("container") == "mp4" && f.optString("url").isNotBlank()) { combined = wrap(f.optString("url")); break }
         }
         val caps = mutableListOf<Caption>()
         val ca = o.optJSONArray("captions") ?: JSONArray()
@@ -169,7 +188,7 @@ object Api {
             val c = ca.optJSONObject(i) ?: continue
             val u = c.optString("url")
             caps.add(Caption(c.optString("label"), c.optString("language_code"),
-                if (u.startsWith("http")) u else base + u))
+                wrap(if (u.startsWith("http")) u else base + u)))
         }
         val avs = o.optJSONArray("authorThumbnails")
         val avatar = if (avs != null && avs.length() > 0) avs.optJSONObject(avs.length() - 1)?.optString("url") ?: "" else ""
@@ -178,11 +197,11 @@ object Api {
         val related = invItems(o.optJSONArray("recommendedVideos") ?: JSONArray())
         if (vids.isEmpty() && auds.isEmpty()) throw Exception("no formats")
         return StreamInfo(id, o.optString("title"), o.optString("description"),
-            o.optString("author"), o.optString("authorId"), avatar,
+            o.optString("author"), o.optString("authorId"), wrap(avatar),
             o.optLong("viewCount"), o.optLong("likeCount"), o.optLong("lengthSeconds"),
-            o.optString("subCountText"), thumb,
+            o.optString("subCountText"), wrap(thumb),
             vids.distinctBy { it.height }.sortedBy { it.height },
-            auds.sortedByDescending { it.bitrate }, null, caps, related)
+            auds.sortedByDescending { it.bitrate }, combined, caps, related)
     }
 
     private fun parsePipedStreams(id: String, o: JSONObject): StreamInfo {
@@ -192,29 +211,29 @@ object Api {
             val f = vs.optJSONObject(i) ?: continue
             val url = f.optString("url"); if (url.isBlank()) continue
             if (f.optBoolean("videoOnly")) {
-                vids.add(Format(url, f.optInt("height"), f.optString("quality"),
+                vids.add(Format(wrap(url), f.optInt("height"), f.optString("quality"),
                     f.optString("mimeType"), f.optLong("bitrate"), f.optLong("contentLength")))
-            } else if (combined == null && f.optString("format") == "MP4") combined = url
+            } else if (combined == null && f.optString("format") == "MP4") combined = wrap(url)
         }
         val asArr = o.optJSONArray("audioStreams") ?: JSONArray()
         for (i in 0 until asArr.length()) {
             val f = asArr.optJSONObject(i) ?: continue
-            auds.add(Format(f.optString("url"), 0, f.optString("quality"),
+            auds.add(Format(wrap(f.optString("url")), 0, f.optString("quality"),
                 f.optString("mimeType"), f.optLong("bitrate"), f.optLong("contentLength")))
         }
         val caps = mutableListOf<Caption>()
         val ca = o.optJSONArray("subtitles") ?: JSONArray()
         for (i in 0 until ca.length()) {
             val c = ca.optJSONObject(i) ?: continue
-            caps.add(Caption(c.optString("name"), c.optString("code"), c.optString("url")))
+            caps.add(Caption(c.optString("name"), c.optString("code"), wrap(c.optString("url"))))
         }
         if (vids.isEmpty() && combined == null) throw Exception("no formats")
         return StreamInfo(id, o.optString("title"),
             o.optString("description").replace(Regex("<br\\s*/?>"), "\n").replace(Regex("<[^>]+>"), ""),
             o.optString("uploader"), o.optString("uploaderUrl").substringAfterLast("/"),
-            o.optString("uploaderAvatar"), o.optLong("views"), o.optLong("likes"),
+            wrap(o.optString("uploaderAvatar")), o.optLong("views"), o.optLong("likes"),
             o.optLong("duration"), o.optLong("uploaderSubscriberCount").toString(),
-            o.optString("thumbnailUrl"), vids.distinctBy { it.height }.sortedBy { it.height },
+            wrap(o.optString("thumbnailUrl")), vids.distinctBy { it.height }.sortedBy { it.height },
             auds.sortedByDescending { it.bitrate }, combined, caps,
             pipedItems(o.optJSONArray("relatedStreams") ?: JSONArray()))
     }
@@ -247,8 +266,8 @@ object Api {
         var last: Exception? = null
         for (base in pipedOrder()) try {
             val o = JSONObject(get("$base/channel/$id"))
-            return ChannelInfo(id, o.optString("name"), o.optString("avatarUrl"),
-                o.optString("bannerUrl"), o.optString("description"),
+            return ChannelInfo(id, o.optString("name"), wrap(o.optString("avatarUrl")),
+                wrap(o.optString("bannerUrl")), o.optString("description"),
                 o.optLong("subscriberCount"), pipedItems(o.optJSONArray("relatedStreams") ?: JSONArray()))
         } catch (e: Exception) { last = e }
         for (base in invOrder()) try {

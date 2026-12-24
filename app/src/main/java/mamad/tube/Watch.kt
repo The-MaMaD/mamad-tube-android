@@ -43,6 +43,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -250,6 +251,7 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
     var showDownload by remember { mutableStateOf(false) }
     var dlState by remember { mutableStateOf<String?>(null) }
     var dlProgress by remember { mutableFloatStateOf(0f) }
+    var dlJob by remember { mutableStateOf<Job?>(null) }
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.horizontalScroll(rememberScrollState())) {
@@ -278,6 +280,9 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(progress = { dlProgress }, color = Purple,
                     trackColor = Surface2, modifier = Modifier.fillMaxWidth())
+                TextButton(onClick = { dlJob?.cancel(); dlState = "دانلود لغو شد"; dlProgress = 0f }) {
+                    Text("لغو دانلود", fontFamily = Vazir, color = Purple)
+                }
             }
         }
     }
@@ -291,7 +296,7 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
                     inf.videoFormats.sortedByDescending { it.height }.forEach { f ->
                         Row(Modifier.fillMaxWidth().clickable {
                             showDownload = false
-                            scope.launch {
+                            dlJob = dlJob = scope.launch {
                                 dlState = "شروع دانلود…"; dlProgress = 0f
                                 try {
                                     val path = Downloader.download(context, inf, f, false) { p, label ->
@@ -299,7 +304,7 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
                                     }
                                     dlProgress = 1f; dlState = "دانلود شد: $path"
                                 } catch (e: Exception) {
-                                    dlProgress = 0f; dlState = "دانلود ناموفق: ${e.message}"
+                                    dlProgress = 0f; dlState = if (e is kotlinx.coroutines.CancellationException) "دانلود لغو شد" else "دانلود ناموفق: ${e.message}"
                                 }
                             }
                         }.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -315,7 +320,7 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
                     if (inf.combinedUrl != null && inf.videoFormats.isEmpty()) {
                         Row(Modifier.fillMaxWidth().clickable {
                             showDownload = false
-                            scope.launch {
+                            dlJob = dlJob = scope.launch {
                                 dlState = "شروع دانلود…"
                                 try {
                                     val path = Downloader.download(context, inf, null, false) { p, label ->
@@ -333,7 +338,7 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
                     if (inf.audioFormats.isNotEmpty()) {
                         Row(Modifier.fillMaxWidth().clickable {
                             showDownload = false
-                            scope.launch {
+                            dlJob = dlJob = scope.launch {
                                 dlState = "شروع دانلود صدا…"
                                 try {
                                     val path = Downloader.download(context, inf, null, true) { p, label ->

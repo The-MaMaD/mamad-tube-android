@@ -224,7 +224,7 @@ fun TopBar(onSearch: () -> Unit) {
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text("ممد تیوب", fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Color.White)
+            Text("iVid", fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Color.White)
             Text("بدون حساب • بدون ثبت سابقه", fontFamily = Vazir, fontSize = 11.sp, color = TextDim)
         }
         IconButton(onClick = onSearch) { Icon(Icons.Filled.Search, "جستجو", tint = Color.White) }

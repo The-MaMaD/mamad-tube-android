@@ -59,6 +59,27 @@ suspend fun fetchCues(url: String): List<Cue> = withContext(Dispatchers.IO) {
         val text = conn.inputStream.bufferedReader().readText()
         conn.disconnect()
         val cues = mutableListOf<Cue>()
+        if (text.contains("<timedtext") || text.contains("<transcript")) {
+            fun unescape(t: String) = t.replace("&amp;", "&").replace("&lt;", "<")
+                .replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
+                .replace(Regex("<[^>]+>"), "").trim()
+            Regex("<p[^>]*\\bt=\"(\\d+)\"[^>]*\\bd=\"(\\d+)\"[^>]*>(.*?)</p>", RegexOption.DOT_MATCHES_ALL)
+                .findAll(text).forEach { m ->
+                    val txt = unescape(m.groupValues[3])
+                    if (txt.isNotBlank()) cues.add(Cue(m.groupValues[1].toLong(),
+                        m.groupValues[1].toLong() + m.groupValues[2].toLong(), txt))
+                }
+            if (cues.isEmpty()) {
+                Regex("<text[^>]*start=\"([0-9.]+)\"[^>]*dur=\"([0-9.]+)\"[^>]*>(.*?)</text>", RegexOption.DOT_MATCHES_ALL)
+                    .findAll(text).forEach { m ->
+                        val txt = unescape(m.groupValues[3])
+                        val start = (m.groupValues[1].toDouble() * 1000).toLong()
+                        if (txt.isNotBlank()) cues.add(Cue(start,
+                            start + (m.groupValues[2].toDouble() * 1000).toLong(), txt))
+                    }
+            }
+            return@withContext cues
+        }
         fun parseTime(s: String): Long {
             val p = s.trim().replace(',', '.').split(":")
             var sec = 0.0
@@ -142,14 +163,16 @@ fun WatchScreen(
     if (fullscreen) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             PlayerBox(activity, inf, fullscreen = true,
-                onToggleFullscreen = { fullscreen = false }, onBack = { fullscreen = false })
+                onToggleFullscreen = { fullscreen = false }, onBack = { fullscreen = false },
+                onEnded = { PlayQueue.next()?.let { onVideo(it) } })
         }
         return
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         PlayerBox(activity, inf, fullscreen = false,
-            onToggleFullscreen = { fullscreen = true }, onBack = onBack)
+            onToggleFullscreen = { fullscreen = true }, onBack = onBack,
+            onEnded = { PlayQueue.next()?.let { onVideo(it) } })
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
             item {
                 Spacer(Modifier.height(12.dp))
@@ -171,6 +194,20 @@ fun WatchScreen(
                             color = Color.White, fontSize = 14.sp, maxLines = 1)
                         if (inf.subsText.isNotBlank() && inf.subsText != "0")
                             Text("${inf.subsText} مشترک", fontFamily = Vazir, color = TextDim, fontSize = 11.sp)
+                    }
+                    if (inf.channelId.isNotBlank()) {
+                        var subscribed by remember(inf.channelId) {
+                            mutableStateOf(Store.isSub(context, inf.channelId)) }
+                        Button(onClick = {
+                            subscribed = Store.toggleSub(context,
+                                SubChannel(inf.channelId, inf.channel, inf.avatar))
+                        }, colors = ButtonDefaults.buttonColors(
+                            containerColor = if (subscribed) Surface2 else Purple),
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
+                            Text(if (subscribed) "عضو شدی" else "عضویت",
+                                fontFamily = Vazir, color = Color.White, fontSize = 13.sp)
+                        }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -249,9 +286,10 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showDownload by remember { mutableStateOf(false) }
-    var dlState by remember { mutableStateOf<String?>(null) }
-    var dlProgress by remember { mutableFloatStateOf(0f) }
-    var dlJob by remember { mutableStateOf<Job?>(null) }
+    var showPlaylist by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val lowData = Prefs.getBool(context, "lowData", false)
+    val dlQuality = if (lowData) 360 else Prefs.getInt(context, "downloadQuality", 720)
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.horizontalScroll(rememberScrollState())) {
@@ -265,6 +303,12 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
             }
             context.startActivity(Intent.createChooser(intent, "اشتراک‌گذاری"))
         }
+        ActionChip(Icons.Filled.PlaylistAdd, "پلی‌لیست") { showPlaylist = true }
+        ActionChip(Icons.Filled.QueueMusic, "صف پخش") {
+            PlayQueue.add(VideoItem(inf.id, inf.title, inf.thumb, inf.channel,
+                inf.channelId, inf.avatar, inf.duration, inf.views, ""))
+            notice = "به صف پخش اضافه شد"
+        }
         ActionChip(Icons.Filled.PictureInPictureAlt, "پنجره شناور") {
             try {
                 activity.enterPictureInPictureMode(
@@ -272,19 +316,52 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
             } catch (_: Exception) {}
         }
     }
-    if (dlState != null) {
+    if (notice != null) {
         Spacer(Modifier.height(10.dp))
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface1).padding(12.dp)) {
-            Text(dlState!!, fontFamily = Vazir, color = Color.White, fontSize = 13.sp)
-            if (dlProgress in 0f..0.999f) {
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(progress = { dlProgress }, color = Purple,
-                    trackColor = Surface2, modifier = Modifier.fillMaxWidth())
-                TextButton(onClick = { dlJob?.cancel(); dlState = "دانلود لغو شد"; dlProgress = 0f }) {
-                    Text("لغو دانلود", fontFamily = Vazir, color = Purple)
+        Text(notice!!, fontFamily = Vazir, color = Purple, fontSize = 13.sp,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Surface1)
+                .padding(horizontal = 12.dp, vertical = 8.dp))
+    }
+    if (showPlaylist) {
+        var lists by remember { mutableStateOf(Store.playlists(context)) }
+        var newName by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { showPlaylist = false }, containerColor = Surface1,
+            title = { Text("افزودن به پلی‌لیست", fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, color = Color.White) },
+            text = {
+                Column {
+                    lists.forEach { pl ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            Store.addToPlaylist(context, pl.name, VideoItem(inf.id, inf.title,
+                                inf.thumb, inf.channel, inf.channelId, inf.avatar,
+                                inf.duration, inf.views, ""))
+                            showPlaylist = false; notice = "به «${pl.name}» اضافه شد"
+                        }.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.PlaylistPlay, null, tint = Purple)
+                            Spacer(Modifier.width(10.dp))
+                            Text(pl.name, fontFamily = Vazir, color = Color.White)
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = newName, onValueChange = { newName = it },
+                            placeholder = { Text("پلی‌لیست جدید…", fontFamily = Vazir, color = TextDim) },
+                            singleLine = true, modifier = Modifier.weight(1f),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Purple,
+                                unfocusedBorderColor = Surface2, focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White, cursorColor = Purple))
+                        TextButton(onClick = {
+                            if (newName.isNotBlank()) {
+                                Store.addToPlaylist(context, newName.trim(), VideoItem(inf.id,
+                                    inf.title, inf.thumb, inf.channel, inf.channelId,
+                                    inf.avatar, inf.duration, inf.views, ""))
+                                showPlaylist = false; notice = "پلی‌لیست ساخته و اضافه شد"
+                            }
+                        }) { Text("ساخت", fontFamily = Vazir, color = Purple) }
+                    }
                 }
-            }
-        }
+            },
+            confirmButton = { TextButton(onClick = { showPlaylist = false }) {
+                Text("بستن", fontFamily = Vazir, color = Purple) } })
     }
     if (showDownload) {
         AlertDialog(
@@ -293,20 +370,13 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
             title = { Text("دانلود", fontFamily = Vazir, fontWeight = FontWeight.Bold, color = Color.White) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("پیش‌فرض: ${dlQuality}p — دانلودها هم‌زمان و صف‌بندی می‌شن",
+                        fontFamily = Vazir, color = TextDim, fontSize = 12.sp)
                     inf.videoFormats.sortedByDescending { it.height }.forEach { f ->
                         Row(Modifier.fillMaxWidth().clickable {
                             showDownload = false
-                            dlJob = scope.launch {
-                                dlState = "شروع دانلود…"; dlProgress = 0f
-                                try {
-                                    val path = Downloader.download(context, inf, f, false) { p, label ->
-                                        dlProgress = p; dlState = "$label — ${(p * 100).toInt()}٪"
-                                    }
-                                    dlProgress = 1f; dlState = "دانلود شد: $path"
-                                } catch (e: Exception) {
-                                    dlProgress = 0f; dlState = if (e is kotlinx.coroutines.CancellationException) "دانلود لغو شد" else "دانلود ناموفق: ${e.message}"
-                                }
-                            }
+                            DownloadManager.enqueue(context, inf, f, false)
+                            notice = "دانلود ${f.label} به صف اضافه شد"
                         }.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Movie, null, tint = Purple, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(10.dp))
@@ -320,15 +390,8 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
                     if (inf.combinedUrl != null && inf.videoFormats.isEmpty()) {
                         Row(Modifier.fillMaxWidth().clickable {
                             showDownload = false
-                            dlJob = scope.launch {
-                                dlState = "شروع دانلود…"
-                                try {
-                                    val path = Downloader.download(context, inf, null, false) { p, label ->
-                                        dlProgress = p; dlState = "$label — ${(p * 100).toInt()}٪"
-                                    }
-                                    dlProgress = 1f; dlState = "دانلود شد: $path"
-                                } catch (e: Exception) { dlState = "دانلود ناموفق: ${e.message}" }
-                            }
+                            DownloadManager.enqueue(context, inf, null, false)
+                            notice = "دانلود به صف اضافه شد"
                         }.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Movie, null, tint = Purple, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(10.dp))
@@ -338,15 +401,8 @@ fun ActionRow(activity: MainActivity, inf: StreamInfo, isFav: Boolean, onFav: ()
                     if (inf.audioFormats.isNotEmpty()) {
                         Row(Modifier.fillMaxWidth().clickable {
                             showDownload = false
-                            dlJob = scope.launch {
-                                dlState = "شروع دانلود صدا…"
-                                try {
-                                    val path = Downloader.download(context, inf, null, true) { p, label ->
-                                        dlProgress = p; dlState = "$label — ${(p * 100).toInt()}٪"
-                                    }
-                                    dlProgress = 1f; dlState = "دانلود شد: $path"
-                                } catch (e: Exception) { dlState = "دانلود ناموفق: ${e.message}" }
-                            }
+                            DownloadManager.enqueue(context, inf, null, true)
+                            notice = "دانلود صدا به صف اضافه شد"
                         }.padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Headphones, null, tint = Purple, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(10.dp))
@@ -379,10 +435,12 @@ fun ActionChip(icon: ImageVector, label: String, active: Boolean = false, onClic
 @Composable
 fun PlayerBox(
     activity: MainActivity, inf: StreamInfo, fullscreen: Boolean,
-    onToggleFullscreen: () -> Unit, onBack: () -> Unit
+    onToggleFullscreen: () -> Unit, onBack: () -> Unit,
+    onEnded: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val defaultQ = Prefs.getInt(context, "defaultQuality", 720)
+    val lowData = Prefs.getBool(context, "lowData", false)
+    val defaultQ = if (lowData) 360 else Prefs.getInt(context, "defaultQuality", 720)
     var quality by remember(inf.id) {
         mutableStateOf(inf.videoFormats.filter { it.height <= defaultQ }.maxByOrNull { it.height }
             ?: inf.videoFormats.firstOrNull())
@@ -397,6 +455,9 @@ fun PlayerBox(
     var dur by remember { mutableLongStateOf(0L) }
     var buffering by remember { mutableStateOf(true) }
     var menu by remember { mutableStateOf<String?>(null) }
+    var sleepMin by remember { mutableIntStateOf(0) }
+    var translateFa by remember { mutableStateOf(false) }
+    var faCues by remember(inf.id) { mutableStateOf<Map<Int, String>>(emptyMap()) }
     val bgPlay = Prefs.getBool(context, "bgPlay", true)
 
     val player = remember(inf.id) {
@@ -436,7 +497,7 @@ fun PlayerBox(
         }
     }
 
-    LaunchedEffect(inf.id) { loadSource(0) }
+    LaunchedEffect(inf.id) { loadSource(Store.position(context, inf.id)) }
     LaunchedEffect(caption) {
         cues = if (caption != null) fetchCues(caption!!.url) else emptyList()
     }
@@ -446,7 +507,40 @@ fun PlayerBox(
             dur = player.duration.coerceAtLeast(0)
             isPlaying = player.isPlaying
             buffering = player.playbackState == androidx.media3.common.Player.STATE_BUFFERING
+            if (player.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                Store.savePosition(context, inf.id, 0, dur)
+                if (PlayQueue.hasNext()) { onEnded(); break }
+            }
             delay(300)
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(5000)
+            if (dur > 0) Store.savePosition(context, inf.id, pos, dur)
+        }
+    }
+    LaunchedEffect(sleepMin) {
+        if (sleepMin > 0) { delay(sleepMin * 60_000L); player.pause(); sleepMin = 0 }
+    }
+    LaunchedEffect(cues, translateFa) {
+        if (translateFa && cues.isNotEmpty() && faCues.isEmpty()) {
+            val out = mutableMapOf<Int, String>()
+            // translate in chunks of 20 cues joined by newline markers
+            var i = 0
+            while (i < cues.size) {
+                val chunk = cues.subList(i, minOf(i + 20, cues.size))
+                try {
+                    val joined = chunk.joinToString("\n@@@\n") { it.text.replace("\n", " ") }
+                    val translated = Api.translateFa(joined)
+                    val parts = translated.split(Regex("\s*@@@\s*"))
+                    chunk.indices.forEach { j ->
+                        if (j < parts.size && parts[j].isNotBlank()) out[i + j] = parts[j].trim()
+                    }
+                } catch (_: Exception) {}
+                i += 20
+                faCues = out.toMap()
+            }
         }
     }
     LaunchedEffect(showControls, isPlaying) {
@@ -462,7 +556,10 @@ fun PlayerBox(
         }
     }
 
-    val currentCue = cues.firstOrNull { pos in it.start..it.end }?.text
+    val cueIndex = cues.indexOfFirst { pos in it.start..it.end }
+    val currentCue = if (cueIndex >= 0)
+        (if (translateFa) faCues[cueIndex] ?: cues[cueIndex].text else cues[cueIndex].text)
+        else null
 
     Box(
         Modifier.fillMaxWidth()
@@ -521,6 +618,10 @@ fun PlayerBox(
                     IconButton(onClick = { menu = "caption" }) {
                         Icon(Icons.Filled.ClosedCaption, "زیرنویس",
                             tint = if (caption != null) Purple else Color.White)
+                    }
+                    IconButton(onClick = { menu = "sleep" }) {
+                        Icon(Icons.Filled.Bedtime, "تایمر خواب",
+                            tint = if (sleepMin > 0) Purple else Color.White)
                     }
                     IconButton(onClick = { menu = "speed" }) {
                         Icon(Icons.Filled.Speed, "سرعت", tint = Color.White)
@@ -632,6 +733,29 @@ fun PlayerBox(
             confirmButton = { TextButton(onClick = { menu = null }) {
                 Text("بستن", fontFamily = Vazir, color = Purple) } }
         )
+        "sleep" -> AlertDialog(
+            onDismissRequest = { menu = null }, containerColor = Surface1,
+            title = { Text("تایمر خواب", fontFamily = Vazir, fontWeight = FontWeight.Bold, color = Color.White) },
+            text = {
+                Column {
+                    listOf(0 to "خاموش", 5 to "۵ دقیقه", 15 to "۱۵ دقیقه",
+                        30 to "۳۰ دقیقه", 60 to "۱ ساعت").forEach { (min, label) ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            sleepMin = min; menu = null
+                        }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = sleepMin == min,
+                                onClick = { sleepMin = min; menu = null },
+                                colors = RadioButtonDefaults.colors(selectedColor = Purple, unselectedColor = TextDim))
+                            Text(label, fontFamily = Vazir, color = Color.White)
+                        }
+                    }
+                    Text("بعد از این مدت پخش خودکار متوقف می‌شه",
+                        fontFamily = Vazir, color = TextDim, fontSize = 12.sp)
+                }
+            },
+            confirmButton = { TextButton(onClick = { menu = null }) {
+                Text("بستن", fontFamily = Vazir, color = Purple) } }
+        )
         "caption" -> AlertDialog(
             onDismissRequest = { menu = null }, containerColor = Surface1,
             title = { Text("زیرنویس", fontFamily = Vazir, fontWeight = FontWeight.Bold, color = Color.White) },
@@ -651,6 +775,20 @@ fun PlayerBox(
                                 onClick = { caption = c; menu = null },
                                 colors = RadioButtonDefaults.colors(selectedColor = Purple, unselectedColor = TextDim))
                             Text(c.label, fontFamily = Vazir, color = Color.White)
+                        }
+                    }
+                    if (inf.captions.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("ترجمه‌ی فارسی زیرنویس", fontFamily = Vazir,
+                                    color = Color.White, fontSize = 14.sp)
+                                Text("زیرنویس انتخابی به فارسی ترجمه می‌شه",
+                                    fontFamily = Vazir, color = TextDim, fontSize = 11.sp)
+                            }
+                            Switch(checked = translateFa, onCheckedChange = { translateFa = it },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color.White,
+                                    checkedTrackColor = Purple))
                         }
                     }
                     if (inf.captions.isEmpty())

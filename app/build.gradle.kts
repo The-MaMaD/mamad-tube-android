@@ -10,8 +10,8 @@ android {
         applicationId = "mamad.tube"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes {
@@ -37,3 +37,21 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
 }
+
+// Exact user-supplied launcher icon: stored as base64 text (binary cannot be
+// pushed via connector), decoded byte-for-byte at build time.
+val iconB64 = layout.projectDirectory.file("icon.png.b64")
+val iconOutDir = layout.buildDirectory.dir("generated/res/ivid")
+val decodeIcon = tasks.register("decodeIvidIcon") {
+    inputs.file(iconB64)
+    outputs.dir(iconOutDir)
+    doLast {
+        val b64 = iconB64.asFile.readText().replace(Regex("\\s"), "")
+        val bytes = java.util.Base64.getDecoder().decode(b64)
+        val dir = iconOutDir.get().asFile.resolve("drawable-nodpi")
+        dir.mkdirs()
+        dir.resolve("ic_launcher_exact.png").writeBytes(bytes)
+    }
+}
+android.sourceSets.getByName("main").res.srcDir(iconOutDir)
+tasks.named("preBuild") { dependsOn(decodeIcon) }

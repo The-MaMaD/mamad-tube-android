@@ -1,6 +1,9 @@
 package mamad.tube
 
 import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -87,6 +90,11 @@ fun SearchScreen(onVideo: (VideoItem) -> Unit, onBack: () -> Unit) {
             loading = false
         }
     }
+    val voiceLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()) { res ->
+        val text = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!text.isNullOrBlank()) { query = text; doSearch(text) }
+    }
     LaunchedEffect(query) {
         if (query.length >= 2 && results == null) {
             delay(350)
@@ -118,6 +126,17 @@ fun SearchScreen(onVideo: (VideoItem) -> Unit, onBack: () -> Unit) {
                     }
                 }
             )
+            IconButton(onClick = {
+                try {
+                    voiceLauncher.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "بگو چی سرچ کنم…")
+                    })
+                } catch (_: Exception) {}
+            }) {
+                Icon(Icons.Filled.Mic, "جستجوی صوتی", tint = Purple)
+            }
             IconButton(onClick = { doSearch(query) }) {
                 Icon(Icons.Filled.Search, "جستجو", tint = Purple)
             }
@@ -160,7 +179,7 @@ fun FavoritesScreen(onVideo: (VideoItem) -> Unit, historyOn: Boolean) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Text("کتابخانه", fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 22.sp,
             color = Color.White, modifier = Modifier.padding(16.dp))
-        Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(horizontal = 14.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = tab == 0, onClick = { tab = 0 },
                 label = { Text("علاقه‌مندی‌ها", fontFamily = Vazir) },
                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Purple,
@@ -169,7 +188,17 @@ fun FavoritesScreen(onVideo: (VideoItem) -> Unit, historyOn: Boolean) {
                 label = { Text("سابقه محلی", fontFamily = Vazir) },
                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Purple,
                     selectedLabelColor = Color.White, containerColor = Surface2, labelColor = Color.White))
+            FilterChip(selected = tab == 2, onClick = { tab = 2 },
+                label = { Text("پلی‌لیست‌ها", fontFamily = Vazir) },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Purple,
+                    selectedLabelColor = Color.White, containerColor = Surface2, labelColor = Color.White))
+            FilterChip(selected = tab == 3, onClick = { tab = 3 },
+                label = { Text("دانلودها", fontFamily = Vazir) },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Purple,
+                    selectedLabelColor = Color.White, containerColor = Surface2, labelColor = Color.White))
         }
+        if (tab == 2) { PlaylistsTab(onVideo); return@Column }
+        if (tab == 3) { DownloadsTab(); return@Column }
         val list = if (tab == 0) favs else hist
         if (tab == 1 && list.isNotEmpty()) {
             TextButton(onClick = {
@@ -211,6 +240,8 @@ fun SettingsScreen(historyOn: Boolean, onHistoryChange: (Boolean) -> Unit) {
     var mode by remember { mutableStateOf(Prefs.getString(context, "instanceMode", "auto")) }
     var quality by remember { mutableIntStateOf(Prefs.getInt(context, "defaultQuality", 720)) }
     var bgPlay by remember { mutableStateOf(Prefs.getBool(context, "bgPlay", true)) }
+    var dlQuality by remember { mutableIntStateOf(Prefs.getInt(context, "downloadQuality", 720)) }
+    var lowData by remember { mutableStateOf(Prefs.getBool(context, "lowData", false)) }
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("تنظیمات", fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Color.White)
         Spacer(Modifier.height(16.dp))
@@ -282,6 +313,32 @@ fun SettingsScreen(historyOn: Boolean, onHistoryChange: (Boolean) -> Unit) {
             }
         }
         Spacer(Modifier.height(14.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Surface1), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.padding(16.dp)) {
+                Text("کیفیت پیش‌فرض دانلود", fontFamily = Vazir, fontWeight = FontWeight.Bold, color = Color.White)
+                Spacer(Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf(144, 240, 360, 480, 720, 1080)) { q ->
+                        FilterChip(selected = dlQuality == q, onClick = {
+                            dlQuality = q; Prefs.putInt(context, "downloadQuality", q)
+                        }, label = { Text("${q}p", fontFamily = Vazir) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Purple,
+                                selectedLabelColor = Color.White, containerColor = Surface2, labelColor = Color.White))
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("حالت کم‌مصرف", fontFamily = Vazir, color = Color.White, fontSize = 14.sp)
+                        Text("پخش و دانلود حداکثر ۳۶۰p", fontFamily = Vazir, color = TextDim, fontSize = 12.sp)
+                    }
+                    Switch(checked = lowData, onCheckedChange = {
+                        lowData = it; Prefs.putBool(context, "lowData", it)
+                    }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Purple))
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
         TextButton(onClick = {
             Prefs.saveList(context, "history", emptyList())
             Prefs.saveList(context, "favorites", emptyList())
@@ -291,7 +348,7 @@ fun SettingsScreen(historyOn: Boolean, onHistoryChange: (Boolean) -> Unit) {
             Text("پاک کردن همه داده‌های محلی", fontFamily = Vazir, color = Color(0xFFFF5252))
         }
         Spacer(Modifier.height(20.dp))
-        Text("iVid نسخه ۱.۱.۰", fontFamily = Vazir, color = TextDim, fontSize = 12.sp)
+        Text("iVid نسخه ۱.۲.۰", fontFamily = Vazir, color = TextDim, fontSize = 12.sp)
     }
 }
 
@@ -300,6 +357,8 @@ fun ChannelScreen(id: String, onVideo: (VideoItem) -> Unit, onBack: () -> Unit) 
     var ch by remember { mutableStateOf<ChannelInfo?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    var subscribed by remember(id) { mutableStateOf(Store.isSub(context, id)) }
     LaunchedEffect(id, reload) {
         ch = null; error = null
         try { ch = Api.channel(id) } catch (e: Exception) { error = e.message }
@@ -329,6 +388,19 @@ fun ChannelScreen(id: String, onVideo: (VideoItem) -> Unit, onBack: () -> Unit) 
                             fontSize = 20.sp, color = Color.White)
                         if (ch!!.subs > 0) Text("${fmtCount(ch!!.subs)} مشترک",
                             fontFamily = Vazir, color = TextDim, fontSize = 13.sp)
+                        Spacer(Modifier.height(12.dp))
+                        Button(onClick = {
+                            subscribed = Store.toggleSub(context,
+                                SubChannel(id, ch!!.name, ch!!.avatar))
+                        }, colors = ButtonDefaults.buttonColors(
+                            containerColor = if (subscribed) Surface2 else Purple),
+                            shape = RoundedCornerShape(20.dp)) {
+                            Icon(if (subscribed) Icons.Filled.Check else Icons.Filled.Subscriptions,
+                                null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (subscribed) "عضو شدی" else "عضویت در کانال",
+                                fontFamily = Vazir, color = Color.White)
+                        }
                         if (ch!!.description.isNotBlank()) {
                             Spacer(Modifier.height(8.dp))
                             Text(ch!!.description, fontFamily = Vazir, color = TextDim,
@@ -342,6 +414,189 @@ fun ChannelScreen(id: String, onVideo: (VideoItem) -> Unit, onBack: () -> Unit) 
                         VideoCard(v, onClick = { onVideo(v) })
                     }
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun SubsScreen(onVideo: (VideoItem) -> Unit, onChannel: (String) -> Unit) {
+    val context = LocalContext.current
+    var subs by remember { mutableStateOf(Store.subs(context)) }
+    var feed by remember { mutableStateOf<List<VideoItem>?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reload, subs) {
+        feed = null
+        val all = mutableListOf<VideoItem>()
+        for (sub in subs) {
+            try { all.addAll(Api.channel(sub.id).videos.take(10)) } catch (_: Exception) {}
+        }
+        feed = all.distinctBy { it.id }
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("اشتراک‌ها", fontFamily = Vazir, fontWeight = FontWeight.Bold,
+                fontSize = 22.sp, color = Color.White, modifier = Modifier.weight(1f))
+            IconButton(onClick = { reload++ }) {
+                Icon(Icons.Filled.Refresh, "تازه‌سازی", tint = Purple)
+            }
+        }
+        if (subs.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text("هنوز کانالی رو عضو نشدی؛ از صفحه‌ی هر کانال «عضویت در کانال» رو بزن",
+                    fontFamily = Vazir, color = TextDim, fontSize = 13.sp)
+            }
+            return@Column
+        }
+        LazyRow(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            items(subs, key = { it.id }) { sub ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.width(72.dp).clickable { onChannel(sub.id) }) {
+                    AsyncImage(sub.avatar, sub.name,
+                        Modifier.size(56.dp).clip(CircleShape).background(Surface2),
+                        contentScale = ContentScale.Crop)
+                    Spacer(Modifier.height(5.dp))
+                    Text(sub.name, fontFamily = Vazir, color = Color.White, fontSize = 11.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = {
+                        Store.toggleSub(context, sub); subs = Store.subs(context)
+                    }, contentPadding = PaddingValues(0.dp)) {
+                        Text("لغو عضویت", fontFamily = Vazir, color = TextDim, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (feed == null) LoadingBox("در حال گرفتن ویدیوهای کانال‌ها…")
+        else if (feed!!.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("ویدیویی پیدا نشد", fontFamily = Vazir, color = TextDim)
+        }
+        else LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+            items(feed!!, key = { it.id }) { v ->
+                VideoCard(v, onClick = { onVideo(v) }, onChannel = onChannel)
+            }
+        }
+    }
+}
+
+@Composable
+fun PlaylistsTab(onVideo: (VideoItem) -> Unit) {
+    val context = LocalContext.current
+    var lists by remember { mutableStateOf(Store.playlists(context)) }
+    var openName by remember { mutableStateOf<String?>(null) }
+    var newName by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = newName, onValueChange = { newName = it },
+                placeholder = { Text("اسم پلی‌لیست جدید…", fontFamily = Vazir, color = TextDim) },
+                singleLine = true, modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Purple,
+                    unfocusedBorderColor = Surface2, focusedContainerColor = Surface1,
+                    unfocusedContainerColor = Surface1, focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White, cursorColor = Purple))
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = {
+                if (newName.isNotBlank() && lists.none { it.name == newName.trim() }) {
+                    val updated = lists + Playlist(newName.trim(), mutableListOf())
+                    Store.savePlaylists(context, updated); lists = updated; newName = ""
+                }
+            }, colors = ButtonDefaults.buttonColors(containerColor = Purple)) {
+                Text("ساخت", fontFamily = Vazir, color = Color.White)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (lists.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("پلی‌لیستی نداری؛ از صفحه‌ی ویدیو به پلی‌لیست اضافه کن",
+                    fontFamily = Vazir, color = TextDim, fontSize = 13.sp)
+            }
+            return@Column
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(lists, key = { it.name }) { pl ->
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(Surface1).padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.PlaylistPlay, null, tint = Purple)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(pl.name, fontFamily = Vazir, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("${pl.videos.size} ویدیو", fontFamily = Vazir, color = TextDim, fontSize = 12.sp)
+                        }
+                        if (pl.videos.isNotEmpty()) IconButton(onClick = {
+                            PlayQueue.set(pl.videos, pl.videos.first().id); onVideo(pl.videos.first())
+                        }) { Icon(Icons.Filled.PlayArrow, "پخش همه", tint = Purple) }
+                        IconButton(onClick = {
+                            openName = if (openName == pl.name) null else pl.name
+                        }) {
+                            Icon(if (openName == pl.name) Icons.Filled.KeyboardArrowUp
+                                else Icons.Filled.KeyboardArrowDown, null, tint = TextDim)
+                        }
+                        IconButton(onClick = {
+                            val updated = lists.filter { it.name != pl.name }
+                            Store.savePlaylists(context, updated); lists = updated
+                        }) { Icon(Icons.Filled.Delete, "حذف", tint = Color(0xFFFF5252)) }
+                    }
+                    if (openName == pl.name) {
+                        pl.videos.forEach { v ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) {
+                                    SmallVideoRow(v) {
+                                        PlayQueue.set(pl.videos, v.id); onVideo(v)
+                                    }
+                                }
+                                IconButton(onClick = {
+                                    pl.videos.removeAll { it.id == v.id }
+                                    Store.savePlaylists(context, lists)
+                                    lists = Store.playlists(context)
+                                }) { Icon(Icons.Filled.Close, "حذف از پلی‌لیست", tint = TextDim) }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun DownloadsTab() {
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("صف دانلود (۲ تای هم‌زمان)", fontFamily = Vazir, color = TextDim,
+                fontSize = 12.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = { DownloadManager.clearFinished() }) {
+                Text("پاک کردن تمام‌شده‌ها", fontFamily = Vazir, color = Purple, fontSize = 12.sp)
+            }
+        }
+        if (DownloadManager.jobs.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("دانلودی در صف نیست", fontFamily = Vazir, color = TextDim, fontSize = 13.sp)
+            }
+            return@Column
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(DownloadManager.jobs, key = { it.key }) { job ->
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(Surface1).padding(14.dp)) {
+                    Text(job.title, fontFamily = Vazir, fontWeight = FontWeight.Bold,
+                        color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(6.dp))
+                    Text(job.state, fontFamily = Vazir,
+                        color = if (job.failed) Color(0xFFFF5252) else TextDim, fontSize = 12.sp)
+                    if (!job.done && !job.failed) {
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(progress = { job.progress }, color = Purple,
+                            trackColor = Surface2, modifier = Modifier.fillMaxWidth())
+                        TextButton(onClick = { DownloadManager.cancel(job.key) }) {
+                            Text("لغو", fontFamily = Vazir, color = Purple)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
             }
         }
     }

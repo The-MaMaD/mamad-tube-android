@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.RandomAccessFile
@@ -310,4 +311,47 @@ object Downloader {
             notify(context, "iVid", "دانلود تمام شد", null)
         }
     }
+}
+
+class DlJob(val key: String, val title: String) {
+    var state by androidx.compose.runtime.mutableStateOf("در صف")
+    var progress by androidx.compose.runtime.mutableFloatStateOf(0f)
+    var done by androidx.compose.runtime.mutableStateOf(false)
+    var failed by androidx.compose.runtime.mutableStateOf(false)
+}
+
+/** Simultaneous downloads with a queue: max 2 at once, rest wait. */
+object DownloadManager {
+    val jobs = androidx.compose.runtime.mutableStateListOf<DlJob>()
+    private val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.Dispatchers.Main + kotlinx.coroutines.SupervisorJob())
+    private val semaphore = kotlinx.coroutines.sync.Semaphore(2)
+    private val running = mutableMapOf<String, kotlinx.coroutines.Job>()
+
+    fun enqueue(context: Context, info: StreamInfo, format: Format?, audioOnly: Boolean) {
+        val key = info.id + "-" + (format?.height ?: 0) + "-" + audioOnly + "-" + System.currentTimeMillis()
+        val job = DlJob(key, info.title)
+        jobs.add(0, job)
+        val appCtx = context.applicationContext
+        running[key] = scope.launch {
+            semaphore.acquire()
+            try {
+                job.state = "شروع دانلود…"
+                val path = Downloader.download(appCtx, info, format, audioOnly) { p, label ->
+                    job.progress = p; job.state = "$label — ${(p * 100).toInt()}٪"
+                }
+                job.progress = 1f; job.done = true; job.state = "دانلود شد: $path"
+            } catch (e: Exception) {
+                job.failed = true
+                job.state = if (e is CancellationException) "دانلود لغو شد"
+                    else "دانلود ناموفق: ${e.message}"
+            } finally {
+                semaphore.release()
+                running.remove(key)
+            }
+        }
+    }
+
+    fun cancel(key: String) { running[key]?.cancel() }
+    fun clearFinished() { jobs.removeAll { it.done || it.failed } }
 }

@@ -72,7 +72,13 @@ val TextDim = Color(0xFFAAAAAA)
 val Vazir = FontFamily(Font(R.font.vazirmatn_regular), Font(R.font.vazirmatn_bold, FontWeight.Bold))
 
 class MainActivity : ComponentActivity() {
+    var pendingVideoId by mutableStateOf<String?>(null)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        pendingVideoId = parseYouTubeId(intent)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
+        pendingVideoId = parseYouTubeId(intent)
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -80,6 +86,17 @@ class MainActivity : ComponentActivity() {
         }
         setContent { App(this) }
     }
+}
+
+fun parseYouTubeId(intent: Intent?): String? {
+    val data = intent?.data ?: return null
+    val host = data.host ?: return null
+    return when {
+        host.contains("youtu.be") -> data.pathSegments.firstOrNull()
+        data.pathSegments.firstOrNull() in listOf("shorts", "live", "embed", "v") ->
+            data.pathSegments.getOrNull(1)
+        else -> data.getQueryParameter("v")
+    }?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{6,20}")) }
 }
 
 object Prefs {
@@ -131,6 +148,7 @@ sealed class Screen {
     data object Home : Screen()
     data object Search : Screen()
     data object Favorites : Screen()
+    data object Subs : Screen()
     data object Settings : Screen()
     data class Watch(val id: String) : Screen()
     data class Channel(val id: String) : Screen()
@@ -142,6 +160,9 @@ fun App(activity: MainActivity) {
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     var historyOn by remember { mutableStateOf(Prefs.getBool(context, "historyOn", false)) }
     LaunchedEffect(Unit) { Api.mode = Prefs.getString(context, "instanceMode", "auto") }
+    LaunchedEffect(activity.pendingVideoId) {
+        activity.pendingVideoId?.let { screen = Screen.Watch(it); activity.pendingVideoId = null }
+    }
 
     fun openVideo(v: VideoItem) {
         if (historyOn) {
@@ -162,6 +183,8 @@ fun App(activity: MainActivity) {
                         when (val s = screen) {
                             is Screen.Home -> HomeScreen(onVideo = ::openVideo,
                                 onSearch = { screen = Screen.Search },
+                                onChannel = { screen = Screen.Channel(it) })
+                            is Screen.Subs -> SubsScreen(onVideo = ::openVideo,
                                 onChannel = { screen = Screen.Channel(it) })
                             is Screen.Search -> SearchScreen(onVideo = ::openVideo,
                                 onBack = { screen = Screen.Home })
@@ -195,8 +218,9 @@ fun BottomBar(current: Screen, onSelect: (Screen) -> Unit) {
     NavigationBar(containerColor = Color(0xFF0A0A0A)) {
         val items = listOf(
             Triple(Screen.Home as Screen, Icons.Filled.Home, "خانه"),
+            Triple(Screen.Subs as Screen, Icons.Filled.Subscriptions, "اشتراک‌ها"),
             Triple(Screen.Search as Screen, Icons.Filled.Search, "جستجو"),
-            Triple(Screen.Favorites as Screen, Icons.Filled.Favorite, "علاقه‌مندی‌ها"),
+            Triple(Screen.Favorites as Screen, Icons.Filled.VideoLibrary, "کتابخانه"),
             Triple(Screen.Settings as Screen, Icons.Filled.Settings, "تنظیمات")
         )
         items.forEach { (s, icon, label) ->

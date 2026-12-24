@@ -1,3 +1,18 @@
+
+// Diagnostic: surface build failure as a GitHub annotation (logs need admin)
+gradle.buildFinished {
+    val failure = this.failure
+    if (failure != null) {
+        var e: Throwable? = failure
+        val sb = StringBuilder()
+        while (e != null) {
+            sb.append(e.message ?: e.toString()).append(" | ")
+            e = e.cause
+        }
+        println("::error title=iVidBuildFailure::" +
+            sb.toString().replace("\n", " ").replace("%", "%%").take(900))
+    }
+}
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -55,17 +70,3 @@ val decodeIcon = tasks.register("decodeIvidIcon") {
 android.sourceSets.getByName("main").res.srcDir("build/generated/res/ivid")
 tasks.named("preBuild") { dependsOn(decodeIcon) }
 
-// Diagnostic: surface build failure as a GitHub annotation (logs need admin)
-gradle.buildFinished {
-    val failure = this.failure
-    if (failure != null) {
-        var e: Throwable? = failure
-        val sb = StringBuilder()
-        while (e != null) {
-            sb.append(e.message ?: e.toString()).append(" | ")
-            e = e.cause
-        }
-        println("::error title=iVid build failure::" +
-            sb.toString().replace("\n", " ").take(900))
-    }
-}

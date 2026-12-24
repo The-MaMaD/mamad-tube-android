@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -47,7 +49,7 @@ val decodeIvidIcon by tasks.registering {
     outputs.file(outFile)
     doLast {
         val b64 = b64File.asFile.readText().filter { !it.isWhitespace() }
-        val bytes = java.util.Base64.getDecoder().decode(b64)
+        val bytes = Base64.getDecoder().decode(b64)
         val out = outFile.get().asFile
         out.parentFile.mkdirs()
         out.writeBytes(bytes)
